@@ -1,0 +1,932 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>FSE-Cast // Player</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Barlow+Condensed:wght@300;400;600;700;900&display=swap');
+*{margin:0;padding:0;box-sizing:border-box;}
+html,body{width:100%;height:100%;background:#000;overflow:hidden;}
+
+/* ── IMAGE LAYER (images only — video handled by MPV) ── */
+#imgWrap{position:fixed;inset:0;background:#000;display:none;}
+#mainImg{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;}
+body.mode-mosaic #mainImg{object-fit:none;object-position:top left;}
+
+/* ── TRANSITION OVERLAY ── */
+#transitionOverlay{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:5;transition:opacity 0s;}
+#transitionOverlay.fading{transition:opacity var(--fade-dur,0.5s) ease;}
+
+/* ── LOGO OVERLAYS ── */
+#overlayLayer{position:fixed;inset:0;pointer-events:none;z-index:8;}
+.logo-overlay{position:absolute;pointer-events:none;}
+.logo-overlay img{width:100%;height:auto;display:block;}
+
+/* ── IDLE OVERLAY ── */
+#idleOverlay{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#000;z-index:10;transition:opacity .5s;}
+#idleOverlay.hidden{opacity:0;pointer-events:none;}
+.idle-logo{font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:48px;letter-spacing:8px;color:#00e5a0;text-transform:uppercase;}
+.idle-sub{font-family:'Space Mono',monospace;font-size:13px;color:#5a6070;letter-spacing:2px;text-transform:uppercase;}
+#connStatus{font-family:'Space Mono',monospace;font-size:12px;color:#5a6070;letter-spacing:1px;margin-top:8px;}
+#mpvStatus{font-family:'Space Mono',monospace;font-size:11px;color:#5a6070;letter-spacing:1px;margin-top:4px;}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.3}}
+.blink{animation:blink 1.4s infinite;}
+
+/* ── EMERGENCY BANNER ── */
+#emergencyBanner{position:fixed;top:0;left:0;right:0;z-index:50;background:#ff3b3b;color:#fff;text-align:center;padding:12px;font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:18px;letter-spacing:3px;text-transform:uppercase;display:none;animation:eblink 1s infinite;}
+#emergencyBanner.show{display:block;}
+@keyframes eblink{0%,100%{background:#ff3b3b}50%{background:#cc0000}}
+
+/* ── LOOPBACK TEST ── */
+#loopbackBanner{position:fixed;top:0;left:0;right:0;z-index:49;background:#0066ff;color:#fff;text-align:center;padding:6px;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:13px;letter-spacing:2px;text-transform:uppercase;display:none;}
+#loopbackBanner.show{display:block;}
+
+/* ── MPV WARNING ── */
+#mpvWarning{position:fixed;bottom:0;left:0;right:0;z-index:55;background:#1a0a00;border-top:2px solid #ff6b35;color:#ff6b35;padding:10px 16px;font-family:'Space Mono',monospace;font-size:11px;display:none;line-height:1.5;}
+#mpvWarning.show{display:block;}
+#mpvWarning .mw-title{font-weight:700;font-size:13px;letter-spacing:1px;margin-bottom:2px;}
+#mpvWarning .mw-dismiss{float:right;cursor:pointer;opacity:.6;font-size:16px;line-height:1;margin-top:-2px;}
+#mpvWarning .mw-dismiss:hover{opacity:1;}
+
+/* ── STATUS DOT ── */
+#statusDot{position:fixed;bottom:12px;left:12px;width:8px;height:8px;border-radius:50%;background:#5a6070;z-index:60;transition:background .3s;}
+#statusDot.live{background:#00e5a0;box-shadow:0 0 8px #00e5a0;}
+#statusDot.warn{background:#ff6b35;box-shadow:0 0 8px #ff6b35;}
+#statusDot.dead{background:#ff3b3b;}
+
+/* ── MPV STATUS BADGE ── */
+#mpvBadge{position:fixed;bottom:12px;right:12px;font-family:'Space Mono',monospace;font-size:9px;letter-spacing:1px;color:#2a3040;z-index:60;}
+#mpvBadge.ready{color:#00e5a0;}
+#mpvBadge.error{color:#ff3b3b;}
+
+/* ── SETTINGS PANEL ── */
+#settingsPanel{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center;opacity:0;pointer-events:none;transition:opacity .2s;overflow-y:auto;}
+#settingsPanel.show{opacity:1;pointer-events:all;}
+.sp-card{background:#111418;border:1px solid #232830;border-radius:6px;padding:28px;width:520px;max-width:95vw;margin:auto;}
+.sp-title{font-family:'Barlow Condensed',sans-serif;font-weight:900;font-size:24px;letter-spacing:3px;text-transform:uppercase;color:#00e5a0;margin-bottom:4px;}
+.sp-sub{font-size:11px;color:#5a6070;letter-spacing:1px;margin-bottom:20px;}
+.sp-section{font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#5a6070;margin:16px 0 8px;border-top:1px solid #232830;padding-top:12px;}
+.sp-group{margin-bottom:12px;}
+.sp-label{font-size:10px;letter-spacing:1.5px;text-transform:uppercase;color:#5a6070;margin-bottom:4px;display:block;}
+.sp-input{width:100%;background:#181c22;border:1px solid #232830;color:#e8eaf0;font-family:'Space Mono',monospace;font-size:13px;padding:7px 10px;border-radius:3px;outline:none;}
+.sp-input:focus{border-color:#00e5a0;}
+.sp-row{display:flex;gap:8px;align-items:flex-end;}
+.sp-row .sp-input{flex:1;}
+.sp-btn{font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:11px;letter-spacing:1.5px;text-transform:uppercase;padding:7px 14px;border-radius:3px;cursor:pointer;border:1px solid;white-space:nowrap;}
+.sp-primary{background:#00e5a0;color:#000;border-color:#00e5a0;}
+.sp-secondary{background:transparent;color:#e8eaf0;border-color:#232830;}
+.sp-secondary:hover{border-color:#e8eaf0;}
+.sp-danger{background:transparent;color:#ff6b35;border-color:#ff6b35;}
+.sp-footer{display:flex;gap:8px;justify-content:space-between;margin-top:20px;align-items:center;flex-wrap:wrap;}
+.sp-hint{font-size:10px;color:#5a6070;}
+.sp-modes{display:flex;gap:8px;margin-top:4px;}
+.sp-mode{flex:1;border:2px solid #232830;border-radius:4px;padding:10px;cursor:pointer;text-align:center;transition:all .15s;}
+.sp-mode.sel{border-color:#00e5a0;background:rgba(0,229,160,.08);}
+.sp-mode-title{font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:13px;letter-spacing:1px;}
+.sp-mode-desc{font-size:10px;color:#5a6070;margin-top:3px;}
+.conn-pill{display:inline-block;padding:2px 10px;border-radius:2px;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:11px;letter-spacing:1px;}
+.conn-pill.live{background:rgba(0,229,160,.15);color:#00e5a0;border:1px solid #00e5a0;}
+.conn-pill.dead{background:rgba(255,59,59,.15);color:#ff3b3b;border:1px solid #ff3b3b;}
+.mpv-pill{display:inline-block;padding:2px 10px;border-radius:2px;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:11px;letter-spacing:1px;margin-left:6px;}
+.mpv-pill.ready{background:rgba(0,229,160,.1);color:#00e5a0;border:1px solid rgba(0,229,160,.4);}
+.mpv-pill.dead{background:rgba(255,107,53,.1);color:#ff6b35;border:1px solid rgba(255,107,53,.4);}
+#activeOverlaysList{font-size:10px;color:#5a6070;margin-top:6px;min-height:18px;}
+.sp-mpv-info{font-size:10px;color:#5a6070;margin-top:6px;line-height:1.5;}
+.sp-mpv-info a{color:#00e5a0;}
+</style>
+</head>
+<body class="mode-contain">
+
+<!-- Image layer — used for still images only -->
+<div id="imgWrap">
+  <img id="mainImg">
+</div>
+
+<!-- Transition overlay -->
+<div id="transitionOverlay"></div>
+
+<!-- Logo overlays -->
+<div id="overlayLayer"></div>
+
+<!-- Emergency banner -->
+<div id="emergencyBanner">⚠ EMERGENCY OVERRIDE — <span id="emergencyLabel"></span></div>
+
+<!-- Loopback test banner -->
+<div id="loopbackBanner">🔁 LOOPBACK TEST ACTIVE — <span id="loopbackFile"></span></div>
+
+<!-- MPV warning banner -->
+<div id="mpvWarning">
+  <span class="mw-dismiss" onclick="dismissMpvWarning()">✕</span>
+  <div class="mw-title">⚠ MPV PLAYBACK ERROR</div>
+  <div id="mpvWarningMsg">A file could not be decoded.</div>
+</div>
+
+<!-- Idle overlay -->
+<div id="idleOverlay">
+  <div class="idle-logo">FSE-CAST</div>
+  <div class="idle-sub">// Player</div>
+  <div class="idle-sub" id="screenNameDisplay">Screen 1</div>
+  <div id="connStatus" class="blink">● Connecting to Control...</div>
+  <div id="mpvStatus">◎ Starting MPV...</div>
+</div>
+
+<!-- Status dot -->
+<div id="statusDot"></div>
+
+<!-- MPV badge (bottom-right) -->
+<div id="mpvBadge">MPV</div>
+
+<!-- Settings panel -->
+<div id="settingsPanel">
+  <div class="sp-card">
+    <div class="sp-title">FSE-Cast // Player</div>
+    <div class="sp-sub">F2 to show/hide · Changes apply on Save</div>
+
+    <div class="sp-section">Identity</div>
+    <div class="sp-group">
+      <label class="sp-label">Screen Name</label>
+      <input class="sp-input" id="cfgName" type="text" placeholder="e.g. Mosaic Master">
+    </div>
+
+    <div class="sp-section">Control Connection</div>
+    <div class="sp-group">
+      <div class="sp-row">
+        <div style="flex:1;"><label class="sp-label">Control IP</label><input class="sp-input" id="cfgIP" type="text" placeholder="192.168.1.100"></div>
+        <div><label class="sp-label">Port</label><input class="sp-input" id="cfgPort" type="number" value="9900" style="width:85px;"></div>
+      </div>
+    </div>
+
+    <div class="sp-section">Media</div>
+    <div class="sp-group">
+      <label class="sp-label">Media Root Folder</label>
+      <div class="sp-row">
+        <input class="sp-input" id="cfgMedia" type="text" placeholder="C:\FSE-Cast\Media">
+        <button class="sp-btn sp-secondary" onclick="browseMedia()">Browse</button>
+      </div>
+    </div>
+
+    <div class="sp-section">Playback Mode</div>
+    <div class="sp-group">
+      <div class="sp-modes">
+        <div class="sp-mode sel" id="modeContain" onclick="setMode('contain')">
+          <div class="sp-mode-title">Contain</div>
+          <div class="sp-mode-desc">Letterboxed · 1080p</div>
+        </div>
+        <div class="sp-mode" id="modeMosaic" onclick="setMode('mosaic')">
+          <div class="sp-mode-title">Mosaic</div>
+          <div class="sp-mode-desc">Top-left anchor · 20480×1440</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sp-section">Resolution</div>
+    <div class="sp-group">
+      <div class="sp-row" style="margin-bottom:6px;">
+        <div style="flex:1;"><label class="sp-label">Width</label><input class="sp-input" id="cfgResW" type="number" value="1920" min="1"></div>
+        <div style="color:#5a6070;align-self:center;padding:0 4px;margin-top:14px;">×</div>
+        <div style="flex:1;"><label class="sp-label">Height</label><input class="sp-input" id="cfgResH" type="number" value="1080" min="1"></div>
+      </div>
+      <div style="display:flex;gap:5px;flex-wrap:wrap;">
+        <button class="sp-btn sp-secondary" onclick="setResPreset(1920,1080)">1080p</button>
+        <button class="sp-btn sp-secondary" onclick="setResPreset(1280,720)">720p</button>
+        <button class="sp-btn sp-secondary" onclick="setResPreset(3840,2160)">4K</button>
+        <button class="sp-btn sp-secondary" onclick="setResPreset(768,1366)">Portrait</button>
+        <button class="sp-btn sp-secondary" onclick="setResPreset(20480,1440)">Mosaic</button>
+      </div>
+    </div>
+
+    <div class="sp-section">MPV Engine</div>
+    <div class="sp-group">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
+        <span id="mpvPill" class="mpv-pill dead">NOT READY</span>
+        <button class="sp-btn sp-secondary" onclick="restartMpv()">↺ Restart MPV</button>
+      </div>
+      <div class="sp-mpv-info" id="mpvInfo">
+        Place <strong>mpv.exe</strong> in <code>C:\FSE-Cast\Player\mpv.exe</code><br>
+        Download free from <strong>mpv.io</strong> → Windows builds → mpv-x86_64.7z<br>
+        Supports HAP, H.265, H.264, ProRes, and virtually all formats.
+      </div>
+    </div>
+
+    <div class="sp-section">Active Overlays</div>
+    <div id="activeOverlaysList">No overlays active</div>
+
+    <div class="sp-section">Local Playback Test</div>
+    <div class="sp-group">
+      <div style="margin-bottom:8px;">
+        <label class="sp-label">Pick a file from Media folder</label>
+        <div class="sp-row">
+          <select class="sp-input" id="localFileSelect" style="font-family:'Space Mono',monospace;font-size:11px;">
+            <option value="">— select file —</option>
+          </select>
+          <button class="sp-btn sp-secondary" onclick="refreshLocalFileList()" title="Rescan media folder">↺</button>
+        </div>
+      </div>
+      <div class="sp-row" style="margin-bottom:6px;">
+        <button class="sp-btn sp-primary" id="btnLocalPlay" onclick="localPlay()">▶ Play</button>
+        <button class="sp-btn sp-secondary" id="btnLocalStop" onclick="localStop()">■ Stop</button>
+        <button class="sp-btn sp-secondary" id="btnLoopback" onclick="startLoopbackTest()">🔁 Loop Test</button>
+        <button class="sp-btn sp-danger" id="btnStopLoopback" onclick="stopLoopbackTest()" style="display:none;">■ Stop Loop</button>
+      </div>
+      <div id="localPlayStatus" style="font-size:10px;color:#5a6070;margin-top:4px;">No file playing.</div>
+    </div>
+
+    <div class="sp-footer">
+      <div>
+        <span id="connPill" class="conn-pill dead">DISCONNECTED</span>
+        <span class="sp-hint" id="connDetail" style="margin-left:8px;"></span>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="sp-btn sp-secondary" onclick="toggleSettings()">Close</button>
+        <button class="sp-btn sp-primary" onclick="saveSettings()">Save & Connect</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ═══════════════════════════════════════
+//  API ALIAS
+// ═══════════════════════════════════════
+const api = window.api;
+
+// ═══════════════════════════════════════
+//  STATE
+// ═══════════════════════════════════════
+let settings        = {};
+let playlist        = null;
+let schedules       = [];
+let overlays        = [];
+let currentIdx      = 0;
+let isPlaying       = false;
+let playStart       = null;
+let anchorMode      = 'contain';
+let connected       = false;
+let mpvRunning      = false;
+let emergencyActive = false;
+let loopbackActive  = false;
+let schedTimer      = null;
+let imgTimer        = null;
+let loopbackTimer   = null;
+let uptime          = 0;
+let _missingCount   = 0;
+let _mpvTimecode    = 0;
+let _mpvDuration    = 0;
+
+setInterval(() => uptime++, 1000);
+
+// Poll MPV position for heartbeat
+setInterval(async () => {
+  if (mpvRunning && isPlaying) {
+    const pos = await api.mpvGetPos().catch(() => null);
+    if (pos) { _mpvTimecode = pos.timecode || 0; _mpvDuration = pos.duration || 0; }
+  }
+}, 1000);
+
+const idle     = document.getElementById('idleOverlay');
+const dot      = document.getElementById('statusDot');
+const txOverlay = document.getElementById('transitionOverlay');
+
+// ═══════════════════════════════════════
+//  INIT
+// ═══════════════════════════════════════
+async function init() {
+  settings = await api.getSettings();
+  applySettings(settings);
+  const cachedPL = await api.loadLocal('playlist');
+  const cachedSC = await api.loadLocal('schedule');
+  const cachedOV = await api.loadLocal('overlays');
+  if (cachedPL) playlist = cachedPL;
+  if (cachedSC) { schedules = cachedSC; startSchedEngine(); }
+  if (cachedOV) { overlays = cachedOV; renderOverlays(); }
+  api.onCommand(handleCommand);
+  api.onConnStatus(handleConnStatus);
+  api.onToggleSettings(toggleSettings);
+  api.onRequestHB(sendHeartbeat);
+  api.onMpvStatus(handleMpvStatus);
+  api.onMpvEvent(handleMpvEvent);
+  // Check if mpv.exe exists
+  const exists = await api.mpvExeExists();
+  if (!exists) {
+    setMpvStatus(false, 'mpv.exe not found — place it in C:\\FSE-Cast\\Player\\');
+  }
+}
+init();
+
+// ═══════════════════════════════════════
+//  MPV STATUS
+// ═══════════════════════════════════════
+function handleMpvStatus(s) {
+  mpvRunning = s.ready;
+  const badge = document.getElementById('mpvBadge');
+  const pill  = document.getElementById('mpvPill');
+  const info  = document.getElementById('mpvInfo');
+  if (s.ready) {
+    badge.className = 'ready'; badge.textContent = 'MPV';
+    if (pill) { pill.className = 'mpv-pill ready'; pill.textContent = 'READY'; }
+    setMpvStatus(true, '◎ MPV ready — all codecs supported');
+  } else {
+    badge.className = 'error'; badge.textContent = 'MPV ✕';
+    if (pill) { pill.className = 'mpv-pill dead'; pill.textContent = 'NOT READY'; }
+    const msg = s.error || 'MPV not running';
+    setMpvStatus(false, '⚠ MPV: ' + msg);
+    if (info && s.error?.includes('not found')) {
+      info.innerHTML = '<strong style="color:#ff6b35;">mpv.exe not found.</strong><br>' +
+        'Download from <strong>mpv.io</strong> → Windows builds → extract <strong>mpv.exe</strong> to <code>C:\\FSE-Cast\\Player\\mpv.exe</code>';
+    }
+  }
+}
+function setMpvStatus(ok, msg) {
+  const el = document.getElementById('mpvStatus');
+  if (el) { el.textContent = msg; el.style.color = ok ? '#00e5a0' : '#ff6b35'; }
+}
+function handleMpvEvent(e) {
+  if (e.type === 'ended') {
+    if (loopbackActive) return; // loopback handles its own loop
+    if (playlist) logPlay(playlist.items[currentIdx], 'natural-end');
+    clearMpvWarning();
+    playStart = null;
+    nextItem();
+  }
+  if (e.type === 'error') {
+    if (loopbackActive) return;
+    const item = playlist?.items?.[currentIdx];
+    if (item) {
+      logPlay(item, 'error', 'ERR');
+      showMpvWarning(item.filename, e.error || 'decode error');
+    }
+    if (isPlaying) setTimeout(() => nextItem(), 3000);
+  }
+}
+function showMpvWarning(filename, reason) {
+  const banner = document.getElementById('mpvWarning');
+  const msg    = document.getElementById('mpvWarningMsg');
+  if (msg) msg.textContent = `"${filename}" — ${reason}`;
+  if (banner) banner.classList.add('show');
+  api.sendToControl({ type: 'error', name: settings.name,
+    message: `MPV ERROR: ${filename} — ${reason}`, ts: Date.now() });
+}
+function clearMpvWarning() {
+  document.getElementById('mpvWarning')?.classList.remove('show');
+}
+function dismissMpvWarning() {
+  clearMpvWarning();
+}
+async function restartMpv() {
+  await api.mpvKill();
+  setTimeout(() => api.mpvStart(), 500);
+}
+
+// ═══════════════════════════════════════
+//  SETTINGS
+// ═══════════════════════════════════════
+function applySettings(s) {
+  document.getElementById('cfgName').value  = s.name        || '';
+  document.getElementById('cfgIP').value    = s.controlIP   || '';
+  document.getElementById('cfgPort').value  = s.controlPort || 9900;
+  document.getElementById('cfgMedia').value = s.mediaRoot   || '';
+  document.getElementById('cfgResW').value  = s.resW        || 1920;
+  document.getElementById('cfgResH').value  = s.resH        || 1080;
+  setMode(s.anchorMode || 'contain', false);
+  document.getElementById('screenNameDisplay').textContent = s.name || 'Screen 1';
+}
+function toggleSettings() {
+  const panel = document.getElementById('settingsPanel');
+  panel.classList.toggle('show');
+  renderActiveOverlaysList();
+  if (panel.classList.contains('show')) refreshLocalFileList();
+}
+async function saveSettings() {
+  const s = {
+    name:        document.getElementById('cfgName').value.trim(),
+    controlIP:   document.getElementById('cfgIP').value.trim(),
+    controlPort: parseInt(document.getElementById('cfgPort').value),
+    mediaRoot:   document.getElementById('cfgMedia').value.trim(),
+    anchorMode,
+    resW: parseInt(document.getElementById('cfgResW').value) || 1920,
+    resH: parseInt(document.getElementById('cfgResH').value) || 1080,
+  };
+  settings = s;
+  await api.saveSettings(s);
+  document.getElementById('screenNameDisplay').textContent = s.name;
+  document.getElementById('settingsPanel').classList.remove('show');
+}
+async function browseMedia() {
+  const f = await api.chooseFolder();
+  if (f) document.getElementById('cfgMedia').value = f;
+}
+function setMode(mode, save = true) {
+  anchorMode = mode;
+  document.body.className = 'mode-' + mode;
+  document.getElementById('modeContain').classList.toggle('sel', mode === 'contain');
+  document.getElementById('modeMosaic').classList.toggle('sel',  mode === 'mosaic');
+}
+function setResPreset(w, h) {
+  document.getElementById('cfgResW').value = w;
+  document.getElementById('cfgResH').value = h;
+}
+
+// ═══════════════════════════════════════
+//  CONNECTION
+// ═══════════════════════════════════════
+function handleConnStatus(s) {
+  connected = s.connected;
+  const pill   = document.getElementById('connPill');
+  const detail = document.getElementById('connDetail');
+  if (s.connected) {
+    pill.className = 'conn-pill live'; pill.textContent = 'CONNECTED';
+    detail.textContent = s.ip + ':' + s.port;
+    dot.className = 'status-dot live';
+    setConnMsg('● Connected to Control');
+  } else {
+    pill.className = 'conn-pill dead'; pill.textContent = 'DISCONNECTED';
+    detail.textContent = 'Reconnecting...';
+    dot.className = 'status-dot dead';
+    setConnMsg('● Reconnecting...');
+  }
+}
+function setConnMsg(msg) {
+  const el = document.getElementById('connStatus');
+  el.textContent = msg;
+  el.className = connected ? '' : 'blink';
+}
+
+// ═══════════════════════════════════════
+//  COMMAND HANDLER
+// ═══════════════════════════════════════
+function handleCommand(cmd) {
+  switch (cmd.type) {
+    case 'load-playlist':
+      playlist = cmd.playlist;
+      api.saveLocal('playlist', playlist);
+      if (cmd.autoplay !== false) loadItem(0, 'control-push');
+      break;
+    case 'load-schedule':
+      schedules = cmd.schedules;
+      api.saveLocal('schedule', schedules);
+      startSchedEngine();
+      break;
+    case 'set-overlays':
+      overlays = cmd.overlays || [];
+      api.saveLocal('overlays', overlays.map(o => ({ ...o, srcData: null })));
+      renderOverlays();
+      renderActiveOverlaysList();
+      break;
+    case 'play':
+      if (!isPlaying) resumePlay(); break;
+    case 'pause':
+      if (isPlaying) pausePlay(); break;
+    case 'next':   nextItem(); break;
+    case 'prev':   prevItem(); break;
+    case 'goto':   loadItem(cmd.idx, 'control-goto'); break;
+    case 'loopback-test':  startLoopbackTest(cmd.filename); break;
+    case 'loopback-stop':  stopLoopbackTest(); break;
+    case 'heartbeat-sync':
+      // MPV sync — seek if drift too large
+      if (cmd.timecode !== undefined && isPlaying) {
+        const latency = (Date.now() - cmd.ts) / 1000;
+        const drift   = Math.abs(_mpvTimecode - (cmd.timecode + latency));
+        if (drift > (cmd.maxDrift || 0.5)) api.mpvSeek(cmd.timecode + latency);
+        if (cmd.playing && !isPlaying) resumePlay();
+        if (!cmd.playing && isPlaying) pausePlay();
+      }
+      break;
+    case 'collect-logs':   sendLogsToControl(); break;
+    case 'request-file-list':
+      api.listMediaFiles().then(files => {
+        api.sendToControl({ type: 'file-list', name: settings.name, files, mediaRoot: null });
+      });
+      break;
+    case 'emergency':       activateEmergency(cmd.label, cmd.playlist); break;
+    case 'emergency-cancel': cancelEmergency(); break;
+  }
+}
+
+// ═══════════════════════════════════════
+//  PLAYBACK ENGINE  (MPV for video, <img> for stills)
+// ═══════════════════════════════════════
+async function loadItem(idx, trigger = 'auto') {
+  if (!playlist || !playlist.items.length) return;
+  currentIdx = ((idx % playlist.items.length) + playlist.items.length) % playlist.items.length;
+  const item = playlist.items[currentIdx];
+  if (playStart && isPlaying) logPlay(item, trigger);
+  playStart = Date.now();
+  clearTimeout(imgTimer);
+  clearMpvWarning();
+
+  // Transition out
+  const transition = playlist.transition || 'cut';
+  const fadeDur    = playlist.fadeDuration || 0.5;
+  if (transition === 'fade') await fadeOut(fadeDur);
+
+  // Resolve file — returns { webPath, fsPath } or null
+  const resolved = await api.resolveFile(item.filename);
+  if (!resolved) {
+    _missingCount++;
+    api.sendToControl({ type: 'error', name: settings.name,
+      message: 'File not found: ' + item.filename, ts: Date.now() });
+    if (_missingCount >= playlist.items.length) {
+      _missingCount = 0;
+      setConnMsg('● No media files found — check C:\\FSE-Cast\\Media');
+      return;
+    }
+    setTimeout(() => nextItem(), 1500);
+    return;
+  }
+  _missingCount = 0;
+
+  if (item.type === 'video') {
+    // ── MPV handles all video ──────────────────────────
+    hideImgLayer();
+    if (!mpvRunning) {
+      // MPV not ready — show warning and skip
+      showMpvWarning(item.filename, 'MPV not running. Place mpv.exe in C:\\FSE-Cast\\Player\\');
+      setTimeout(() => nextItem(), 3000);
+      return;
+    }
+    try {
+      await api.mpvLoad(resolved.fsPath);
+      await api.mpvVolume(item.audioLevel != null ? item.audioLevel : 1.0);
+      await api.mpvPlay();
+      isPlaying = true;
+      showPlayer();
+      if (transition === 'fade') fadeIn(fadeDur);
+    } catch(err) {
+      showMpvWarning(item.filename, String(err));
+      setTimeout(() => nextItem(), 3000);
+    }
+  } else {
+    // ── Chromium <img> handles stills ─────────────────
+    await api.mpvStop().catch(() => {});
+    const imgEl = document.getElementById('mainImg');
+    const wrap  = document.getElementById('imgWrap');
+    imgEl.src = resolved.webPath;
+    wrap.style.display = 'block';
+    isPlaying = true;
+    showPlayer();
+    if (transition === 'fade') fadeIn(fadeDur);
+    imgTimer = setTimeout(() => nextItem(), (item.duration || 10) * 1000);
+  }
+}
+
+function hideImgLayer() {
+  const wrap = document.getElementById('imgWrap');
+  if (wrap) wrap.style.display = 'none';
+}
+
+async function resumePlay() {
+  const item = playlist?.items?.[currentIdx];
+  if (item?.type === 'video') await api.mpvPlay();
+  isPlaying = true;
+}
+async function pausePlay() {
+  const item = playlist?.items?.[currentIdx];
+  if (item?.type === 'video') await api.mpvPause();
+  else clearTimeout(imgTimer);
+  isPlaying = false;
+}
+
+function nextItem() {
+  clearTimeout(imgTimer);
+  if (!playlist) return;
+  const next = getNextIdx();
+  if (playlist.mode === 'once' && next === 0) { stopPlayback(); return; }
+  loadItem(next, 'auto-advance');
+}
+function prevItem() {
+  clearTimeout(imgTimer);
+  loadItem(currentIdx - 1, 'skip-prev');
+}
+function getNextIdx() {
+  if (!playlist) return 0;
+  return (currentIdx + 1) % playlist.items.length;
+}
+async function stopPlayback() {
+  await api.mpvStop().catch(() => {});
+  hideImgLayer();
+  clearTimeout(imgTimer);
+  isPlaying = false; playStart = null;
+  idle.classList.remove('hidden');
+  dot.className = 'status-dot warn';
+}
+function showPlayer() {
+  idle.classList.add('hidden');
+  dot.className = 'status-dot live';
+}
+
+// Transition helpers
+function fadeOut(dur) {
+  return new Promise(res => {
+    txOverlay.style.setProperty('--fade-dur', dur + 's');
+    txOverlay.style.opacity = '0';
+    txOverlay.classList.add('fading');
+    requestAnimationFrame(() => {
+      txOverlay.style.opacity = '1';
+      setTimeout(res, dur * 1000);
+    });
+  });
+}
+function fadeIn(dur) {
+  txOverlay.style.setProperty('--fade-dur', dur + 's');
+  txOverlay.classList.add('fading');
+  requestAnimationFrame(() => {
+    txOverlay.style.opacity = '0';
+    setTimeout(() => txOverlay.classList.remove('fading'), dur * 1000);
+  });
+}
+
+// ═══════════════════════════════════════
+//  LOGO OVERLAYS
+// ═══════════════════════════════════════
+function renderOverlays() {
+  const layer = document.getElementById('overlayLayer');
+  layer.innerHTML = '';
+  overlays.filter(o => o.enabled !== false).forEach(o => {
+    if (!o.srcData) return;
+    const div = document.createElement('div');
+    div.className = 'logo-overlay';
+    div.id = 'overlay-' + o.id;
+    div.style.cssText = `left:${o.x||0}%;top:${o.y||0}%;width:${o.width||10}%;opacity:${o.opacity!=null?o.opacity:1};`;
+    const im = document.createElement('img');
+    im.src = o.srcData;
+    div.appendChild(im);
+    layer.appendChild(div);
+  });
+}
+function renderActiveOverlaysList() {
+  const el     = document.getElementById('activeOverlaysList');
+  const active = overlays.filter(o => o.enabled !== false);
+  el.textContent = active.length
+    ? active.map(o => `${o.name} @ ${o.x}%, ${o.y}%`).join(' · ')
+    : 'No overlays active';
+}
+
+// ═══════════════════════════════════════
+//  LOCAL PLAYBACK TEST (F2 panel)
+// ═══════════════════════════════════════
+async function refreshLocalFileList() {
+  const sel = document.getElementById('localFileSelect');
+  if (!sel) return;
+  const files = await api.listMediaFiles().catch(() => []);
+  sel.innerHTML = '<option value="">— select file —</option>' +
+    files.map(f => `<option value="${f}">${f}</option>`).join('');
+  const status = document.getElementById('localPlayStatus');
+  if (status) status.textContent = files.length + ' file(s) in media folder.';
+}
+
+async function localPlay() {
+  const sel  = document.getElementById('localFileSelect');
+  const name = sel?.value;
+  if (!name) { alert('Select a file first'); return; }
+  const status = document.getElementById('localPlayStatus');
+
+  const resolved = await api.resolveFile(name);
+  if (!resolved) {
+    if (status) status.textContent = '✕ File not found: ' + name;
+    return;
+  }
+
+  const isVid = /\.(mp4|mov|webm|avi|mkv|hap)$/i.test(name);
+  if (isVid) {
+    if (!mpvRunning) {
+      if (status) status.textContent = '✕ MPV not ready — check C:\FSE-Cast\Player\mpv.exe';
+      return;
+    }
+    await api.mpvLoad(resolved.fsPath);
+    await api.mpvPlay();
+    showPlayer();
+    if (status) status.textContent = '▶ Playing via MPV: ' + name;
+  } else {
+    // Image
+    await api.mpvStop().catch(() => {});
+    document.getElementById('mainImg').src = resolved.webPath;
+    document.getElementById('imgWrap').style.display = 'block';
+    showPlayer();
+    if (status) status.textContent = '▶ Showing image: ' + name;
+  }
+  isPlaying = true;
+}
+
+async function localStop() {
+  await api.mpvStop().catch(() => {});
+  document.getElementById('imgWrap').style.display = 'none';
+  isPlaying = false;
+  idle.classList.remove('hidden');
+  dot.className = 'status-dot warn';
+  const status = document.getElementById('localPlayStatus');
+  if (status) status.textContent = 'Stopped.';
+}
+
+// ═══════════════════════════════════════
+//  LOOPBACK TEST
+// ═══════════════════════════════════════
+async function startLoopbackTest(filename) {
+  if (!playlist && !filename) { alert('No content loaded'); return; }
+  const item = filename
+    ? { filename, type: 'video', audioLevel: 1 }
+    : playlist?.items?.[currentIdx];
+  if (!item) return;
+
+  loopbackActive = true;
+  document.getElementById('loopbackBanner').classList.add('show');
+  document.getElementById('loopbackFile').textContent = item.filename;
+  document.getElementById('btnLoopback').style.display = 'none';
+  document.getElementById('btnStopLoopback').style.display = 'inline-block';
+
+  const resolved = await api.resolveFile(item.filename);
+  if (!resolved) { stopLoopbackTest(); return; }
+
+  if (item.type === 'video' && mpvRunning) {
+    await api.mpvLoad(resolved.fsPath);
+    await api.mpvVolume(item.audioLevel != null ? item.audioLevel : 1.0);
+    // Set loop so clip repeats for the full 10s test window
+    await api.mpvCommand('set_property', ['loop-file', 'inf']).catch(() => {});
+    await api.mpvPlay();
+    showPlayer();
+  } else if (item.type === 'image') {
+    document.getElementById('mainImg').src = resolved.webPath;
+    document.getElementById('imgWrap').style.display = 'block';
+    showPlayer();
+  }
+
+  clearTimeout(loopbackTimer);
+  loopbackTimer = setTimeout(stopLoopbackTest, 10000);
+  api.sendToControl({ type: 'loopback-result', name: settings.name,
+    filename: item.filename, status: 'playing', ts: Date.now() });
+}
+async function stopLoopbackTest() {
+  loopbackActive = false;
+  clearTimeout(loopbackTimer);
+  // Reset MPV loop back to no-loop for normal playback
+  await api.mpvCommand('set_property', ['loop-file', 'no']).catch(() => {});
+  document.getElementById('loopbackBanner').classList.remove('show');
+  document.getElementById('btnLoopback').style.display = 'inline-block';
+  document.getElementById('btnStopLoopback').style.display = 'none';
+  if (playlist?.items?.length) loadItem(currentIdx, 'post-loopback');
+}
+
+// ═══════════════════════════════════════
+//  EMERGENCY
+// ═══════════════════════════════════════
+function activateEmergency(label, emergPL) {
+  emergencyActive = true;
+  document.getElementById('emergencyBanner').classList.add('show');
+  document.getElementById('emergencyLabel').textContent = label || '';
+  if (emergPL) { playlist = emergPL; loadItem(0, 'emergency'); }
+}
+function cancelEmergency() {
+  emergencyActive = false;
+  document.getElementById('emergencyBanner').classList.remove('show');
+}
+
+// ═══════════════════════════════════════
+//  SCHEDULE ENGINE (local fallback)
+// ═══════════════════════════════════════
+function startSchedEngine() {
+  clearInterval(schedTimer);
+  schedTimer = setInterval(checkSchedule, 30000);
+}
+function checkSchedule() {
+  if (emergencyActive || connected) return;
+  if (!schedules.length) return;
+  const now     = new Date();
+  const days    = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const today   = days[now.getDay()];
+  const hhmm    = now.toTimeString().slice(0, 5);
+  const todayDt = now.toISOString().slice(0, 10);
+  const matches = schedules.filter(s => {
+    if (!s.days.includes(today) || hhmm < s.start || hhmm >= s.end) return false;
+    if (s.dateStart && todayDt < s.dateStart) return false;
+    if (s.dateEnd   && todayDt > s.dateEnd)   return false;
+    return true;
+  }).sort((a, b) => (b.priority || 0) - (a.priority || 0));
+  if (matches.length && matches[0].playlist) {
+    if (matches[0].playlist.id !== playlist?.id) {
+      playlist = matches[0].playlist;
+      loadItem(0, 'schedule');
+    }
+  }
+}
+
+// ═══════════════════════════════════════
+//  HEARTBEAT
+// ═══════════════════════════════════════
+function sendHeartbeat() {
+  const item = playlist?.items?.[currentIdx];
+  api.sendHeartbeat({
+    type:         'heartbeat',
+    name:         settings.name,
+    nowPlaying:   item?.filename || null,
+    playlistName: playlist?.name || null,
+    timecode:     _mpvTimecode,
+    duration:     _mpvDuration,
+    playing:      isPlaying,
+    uptime,
+    resolution:   `${settings.resW||1920}×${settings.resH||1080}`,
+    anchorMode,
+    overlayCount: overlays.filter(o => o.enabled !== false).length,
+    ts:           Date.now()
+  });
+}
+
+// ═══════════════════════════════════════
+//  PROOF OF PLAY
+// ═══════════════════════════════════════
+function logPlay(item, trigger = 'auto', result = 'OK') {
+  if (!item || loopbackActive) return;
+  const duration = playStart ? Math.round((Date.now() - playStart) / 1000) : 0;
+  const entry = {
+    ts: new Date().toISOString(), file: item.filename, type: item.type,
+    playlist: playlist?.name || 'unknown', duration,
+    resolution: `${settings.resW||1920}×${settings.resH||1080}`,
+    trigger, result
+  };
+  api.logEntry(entry);
+}
+
+// ═══════════════════════════════════════
+//  LOCAL PLAYBACK TEST  (F2 panel)
+// ═══════════════════════════════════════
+async function refreshLocalFileList() {
+  const files = await api.listMediaFiles();
+  const sel   = document.getElementById('localFileSelect');
+  const cur   = sel.value;
+  sel.innerHTML = '<option value="">— select file —</option>' +
+    files.map(f => `<option value="${f}">${f}</option>`).join('');
+  if (cur && files.includes(cur)) sel.value = cur;
+  const status = document.getElementById('localPlayStatus');
+  if (status) status.textContent = files.length
+    ? files.length + ' file(s) found in media folder.'
+    : 'No media files found. Check C:\FSE-Cast\Media';
+}
+
+async function localPlay() {
+  const sel      = document.getElementById('localFileSelect');
+  const filename = sel.value;
+  if (!filename) { refreshLocalFileList(); return; }
+
+  const status = document.getElementById('localPlayStatus');
+  const resolved = await api.resolveFile(filename);
+  if (!resolved) {
+    if (status) status.textContent = '✕ File not found: ' + filename;
+    return;
+  }
+
+  const isVid = /\.(mp4|mov|webm|avi|mkv|hap)$/i.test(filename);
+  if (isVid) {
+    if (!mpvRunning) {
+      if (status) status.textContent = '✕ MPV not ready. Check MPV Engine section above.';
+      return;
+    }
+    try {
+      await api.mpvLoad(resolved.fsPath);
+      await api.mpvPlay();
+      isPlaying = true;
+      showPlayer();
+      if (status) status.textContent = '▶ Playing: ' + filename;
+    } catch(err) {
+      if (status) status.textContent = '✕ MPV error: ' + err;
+    }
+  } else {
+    // Image
+    await api.mpvStop().catch(() => {});
+    const imgEl = document.getElementById('mainImg');
+    const wrap  = document.getElementById('imgWrap');
+    imgEl.src = resolved.webPath;
+    wrap.style.display = 'block';
+    isPlaying = true;
+    showPlayer();
+    if (status) status.textContent = '▶ Showing image: ' + filename;
+  }
+}
+
+async function localStop() {
+  await api.mpvStop().catch(() => {});
+  const wrap = document.getElementById('imgWrap');
+  if (wrap) wrap.style.display = 'none';
+  isPlaying = false;
+  idle.classList.remove('hidden');
+  dot.className = 'status-dot warn';
+  const status = document.getElementById('localPlayStatus');
+  if (status) status.textContent = '■ Stopped.';
+}
+
+// Auto-populate file list when settings panel opens
+const _origToggleSettings = window.toggleSettings;
+window.toggleSettings = function() {
+  if (typeof _origToggleSettings === 'function') _origToggleSettings();
+  else document.getElementById('settingsPanel').classList.toggle('show');
+  // Refresh file list every time panel opens
+  refreshLocalFileList();
+};
+
+// ═══════════════════════════════════════
+//  REMOTE LOG COLLECTION
+// ═══════════════════════════════════════
+async function sendLogsToControl() {
+  const logDir = await api.getLogDir();
+  api.sendToControl({ type: 'log-collection', name: settings.name, logDir, ts: Date.now() });
+}
+</script>
+</body>
+</html>
